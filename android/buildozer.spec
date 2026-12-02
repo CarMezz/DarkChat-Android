@@ -7,7 +7,7 @@ source.include_exts = py,png,jpg,json,ttf
 source.exclude_dirs = .buildozer,bin,__pycache__
 # themes.py и tokens.py копируются из корня репозитория перед сборкой (см. workflow)
 version = 0.2.0
-requirements = python3,kivy==2.3.0,requests,urllib3,chardet,idna,certifi
+requirements = python3==3.11.5,hostpython3==3.11.5,kivy==2.3.0,requests,urllib3,chardet,idna,certifi
 orientation = portrait
 fullscreen = 0
 
@@ -18,6 +18,9 @@ icon.adaptive_background.filename = %(source.dir)s/assets/icon_bg.png
 android.presplash_color = #0f1f2e
 
 android.permissions = INTERNET
+# фиксируем p4a: свежая master собирает с Python 3.14, с которым Kivy 2.3.0 не компилируется
+p4a.branch = v2024.01.21
+
 android.api = 33
 android.minapi = 24
 android.archs = arm64-v8a, armeabi-v7a
