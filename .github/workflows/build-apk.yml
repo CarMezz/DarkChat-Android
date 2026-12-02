@@ -1,0 +1,112 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "themes.py"
+      - "tokens.py"
+      - ".github/workflows/build-apk.yml"
+    tags: ["v*"]
+  workflow_dispatch:   # ручной запуск: вкладка Actions -> Build Android APK -> Run workflow
+
+permissions:
+  contents: write      # нужно, чтобы прикрепить APK к релизу по тегу v*
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip autoconf automake libtool pkg-config build-essential ccache cmake \
+            zlib1g-dev libffi-dev libssl-dev libltdl-dev libncurses5-dev libtinfo5 libsqlite3-dev
+
+      - name: Install buildozer
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "buildozer==1.5.0" "cython==0.29.37" virtualenv setuptools pillow
+
+      - name: Copy shared modules into the Android project
+        run: cp themes.py tokens.py android/
+
+      - name: Prepare icon
+        working-directory: android
+        run: |
+          if [ -f assets/icon.png ]; then
+            # приводим к квадрату 512x512, иначе buildozer/p4a может упасть на нестандартном размере
+            python - <<'PY'
+          from PIL import Image
+          im = Image.open("assets/icon.png").convert("RGBA")
+          side = max(im.size)
+          sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+          sq.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+          sq.resize((512, 512), Image.LANCZOS).save("assets/icon.png")
+          print("icon ok:", im.size, "-> 512x512")
+          PY
+          else
+            echo "::warning::android/assets/icon.png не найден - APK соберётся со стандартной иконкой Kivy"
+            sed -i '/^icon\./d' buildozer.spec
+          fi
+
+      - name: Cache buildozer (SDK, NDK, python-for-android)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            android/.buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('android/buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
+      - name: Build debug APK
+        working-directory: android
+        env:
+          BUILDOZER_WARN_ON_ROOT: "0"
+          APP_ANDROID_ACCEPT_SDK_LICENSE: "1"
+        run: buildozer -v android debug
+
+      - name: Show result
+        run: ls -lh android/bin/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DarkChat-apk
+          path: android/bin/*.apk
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildozer-log
+          path: |
+            android/.buildozer/logs/
+            android/.buildozer/android/platform/build-*/build/outputs/logs/
+          if-no-files-found: ignore
+
+      - name: Attach APK to GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android/bin/*.apk
